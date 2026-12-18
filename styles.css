@@ -184,9 +184,15 @@ main > section { padding: var(--sec) var(--pad); }
 .err:empty { display: none; }
 .err::before { content: "✕ "; }
 .hp { position: absolute; left: -9999px; }
-.done { display: grid; gap: 16px; padding: 20px; background: var(--bone); border: 2px solid var(--black); }
-.done[hidden] { display: none; }
-.done p a { font-weight: 700; }
+.done { display: grid; gap: 18px; justify-items: start; background: var(--white); border: 2px solid var(--black); box-shadow: 6px 6px 0 var(--black); padding: clamp(24px, 3vw, 40px); }
+.done[hidden], #lead[hidden], .fail[hidden] { display: none; }
+.done:focus { outline: none; }
+.done .done__h { font-weight: 700; font-size: clamp(28px, 3vw, 40px); line-height: 1; text-transform: uppercase; letter-spacing: -.02em; }
+.done p { max-width: 44ch; font-size: 17px; }
+.done__test { font-size: 14px !important; padding: 10px 12px; background: var(--bone); border: 2px solid var(--black); }
+.done__again { border: 0; background: none; padding: 4px 0; font: 700 14px "PT Mono", monospace; text-decoration: underline; cursor: pointer; }
+.fail { font-weight: 700; padding: 12px 14px; background: var(--acid); border: 2px solid var(--black); }
+.fail:focus { outline: none; }
 
 /* ---------- підвал ---------- */
 .foot { background: var(--black); color: var(--white); padding: 56px var(--pad) 96px; display: grid; gap: 28px; }

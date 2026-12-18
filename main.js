@@ -1,8 +1,8 @@
 /* Усе, що змінюється без верстальника, лежить тут. */
 const CONFIG = {
-  leadTelegram: 'Hamsters_aff',          // кому відкривається готова заявка (Максим, @Hamsters_aff)
+  managerTelegram: 'Hamsters_aff',       // кнопки «Написати менеджеру» (Максим, @Hamsters_aff)
   signupUrl: 'https://hamsters.run/',    // реєстрація; UTM-мітки зі сторінки додаються самі
-  webhook: '',                           // адреса Google Apps Script (…/exec): заявка пишеться в таблицю, навіть якщо людина не натисне «Надіслати»
+  webhook: '',                           // куди падають заявки: адреса Google Apps Script (…/exec) або вебхук Make. Порожньо = тестовий режим, заявка нікуди не йде
   pixelId: '',                           // Meta Pixel ID: PageView, Contact, Lead, SignUpClick
   sources: ['Facebook', 'Google', 'TikTok', 'Native', 'Push', 'Telegram', 'SEO', 'Інше'],
   quickGeo: ['Україна', 'Румунія', 'Європа', 'Азія', 'Африка', 'LATAM', 'Ще не вирішив'],
@@ -25,7 +25,7 @@ const trackCustom = (name, data) => window.fbq && fbq('trackCustom', name, data)
 
 /* ---------- посилання: Telegram і реєстрація з UTM ---------- */
 $$('[data-tg]').forEach(a => {
-  a.href = `https://t.me/${CONFIG.leadTelegram}`;
+  a.href = `https://t.me/${CONFIG.managerTelegram}`;
   a.addEventListener('click', () => track('Contact', { content_name: a.dataset.tg }));
 });
 const signup = new URL(CONFIG.signupUrl);
@@ -112,7 +112,7 @@ const RULES = {
     if (!/^[a-z]/i.test(n)) return 'Нік має починатися з літери.';
     if (n.length < 5) return 'Нік у Telegram має щонайменше 5 символів.';
     if (n.length > 32) return 'Нік у Telegram не довший за 32 символи.';
-    if (n.toLowerCase() === CONFIG.leadTelegram.toLowerCase()) return 'Це нік менеджера. Вкажи свій.';
+    if (n.toLowerCase() === CONFIG.managerTelegram.toLowerCase()) return 'Це нік менеджера. Вкажи свій.';
     return '';
   },
 };
@@ -134,54 +134,51 @@ tgIn.addEventListener('blur', () => {
 const contact = () => { const v = tgIn.value.trim(); return isPhone(v) ? phone(v) : '@' + cleanNick(v); };
 const who = () => $('[name=who]:checked').value;
 const vol = () => ($('[name=vol]:checked') || {}).value || '';
-const leadText = () => [
-  'Привіт! Заявка зі сторінки Hamsters для вебмайстрів.',
-  `Хто: ${who() === 'team' ? 'баїнгова команда' : 'соло-вебмайстер'}`,
-  `Джерела: ${[...picked].join(', ')}`,
-  `GEO: ${geoList().join(', ')}`,
-  vol() && `Обсяг на день: ${vol()}`,
-  `Telegram: ${contact()}`,
-].filter(Boolean).join('\n');
 
-// пише заявку в таблицю; при збої пробує ще двічі, дублі відсікає event_id на боці скрипта
+// пише заявку у вебхук; при збої пробує ще двічі, дублі відсікає event_id на боці скрипта
 async function save(body) {
-  for (const wait of [0, 1500, 5000]) {
+  for (const wait of [0, 1500, 4000]) {
     if (wait) await new Promise(r => setTimeout(r, wait));
     try {
-      const r = await (await fetch(CONFIG.webhook, { method: 'POST', body, keepalive: true })).json();
-      if (r.ok || r.error === 'bad_request') return;
+      const res = await fetch(CONFIG.webhook, { method: 'POST', body, keepalive: true });
+      if (!res.ok) continue;
+      const txt = await res.text();
+      try { const j = JSON.parse(txt); if (j.ok) return true; if (j.error === 'bad_request') return false; }
+      catch { return true; }               // Make та інші вебхуки відповідають текстом, а не JSON
     } catch {}
   }
+  return false;
 }
 
-const form = $('#lead'), sendBtn = $('[type=submit]', form), done = $('#done');
-let lastSent = '';
-form.addEventListener('submit', e => {
+const form = $('#lead'), sendBtn = $('[type=submit]', form), done = $('#done'), fail = $('#fail');
+let busy = false;
+form.addEventListener('submit', async e => {
   e.preventDefault();
+  if (busy) return;
   const bad = Object.keys(RULES).filter(k => !check(k));
   if (bad.length) { (bad[0] === 'src' ? $('.chip', srcBox) : FIELD[bad[0]]).focus(); return; }
   if (form.website.value) return;   // пастка для ботів
 
-  const text = leadText();
-  const url = `https://t.me/${CONFIG.leadTelegram}?text=${encodeURIComponent(text)}`;
-  if (text !== lastSent) {          // повторний клік не створює другу заявку
-    lastSent = text;
-    const id = crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
-    if (CONFIG.webhook) {
-      const body = new URLSearchParams({ who: who(), sources: [...picked].join(', '), geo: geoList().join(', '), volume: vol(), telegram: contact(), event_id: id, page: location.href.split('?')[0] });
-      UTM.forEach(k => params.get(k) && body.set(k, params.get(k)));
-      save(body);
-    }
-    track('Lead', { content_name: who() }, { eventID: id });
-  }
-  sendBtn.disabled = true; setTimeout(() => { sendBtn.disabled = false; }, 2000);
-  $('#done-t').replaceChildren(
-    'Заявка відкрилася в Telegram, натисни там «Надіслати». Не відкрилася? ',
-    el('a', { href: url, target: '_blank', rel: 'noopener', textContent: 'Відкрити ще раз' }),
-    '. Щоб отримати доступ до оферів, зареєструйся на hamsters.run.'
-  );
-  done.hidden = false;
-  if (!window.open(url, '_blank')) location.href = url;
+  const id = crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
+  const body = new URLSearchParams({ who: who(), sources: [...picked].join(', '), geo: geoList().join(', '), volume: vol(), telegram: contact(), event_id: id, page: location.href.split(/[?#]/)[0] });
+  UTM.forEach(k => params.get(k) && body.set(k, params.get(k)));
+
+  busy = true; fail.hidden = true;
+  sendBtn.disabled = true; sendBtn.textContent = 'Надсилаємо…';
+  const ok = CONFIG.webhook ? await save(body) : true;
+  busy = false; sendBtn.disabled = false; sendBtn.textContent = 'Надіслати заявку';
+
+  if (!ok) { fail.hidden = false; fail.focus(); return; }
+  if (CONFIG.webhook) track('Lead', { content_name: who() }, { eventID: id });   // Lead тільки після того, як заявка збереглась
+  $('#done-c').textContent = contact();
+  $('#done-test').hidden = !!CONFIG.webhook;
+  form.hidden = true; done.hidden = false; done.focus();
+});
+$('#again').addEventListener('click', () => {
+  form.reset(); picked.clear();
+  $$('.chip', form).forEach(c => c.setAttribute('aria-pressed', 'false'));
+  shown.clear(); $$('.err', form).forEach(x => { x.textContent = ''; });
+  done.hidden = true; form.hidden = false; $('.chip', srcBox).focus();
 });
 
 /* ---------- нижня кнопка на мобільному ---------- */
